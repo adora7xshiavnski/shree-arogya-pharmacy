@@ -1,6 +1,7 @@
+import AdminSidebar from "../components/AdminSidebar";
 import { AdminAlert, SessionCheck, type NoticeKind } from "../components/AdminFeedback";
 import { useEffect, useState, useRef, type ReactNode } from "react";
-import { KeyRound, ArrowLeft, ArrowUpRight, Boxes, History, Pencil, Trash2, X, ChevronLeft, ChevronRight, ArrowUpDown, Clock3, ListFilter, Pill, ShieldCheck, LogOut, Plus, Search, RefreshCw, Package, Layers, AlertCircle, Ban } from "lucide-react";
+import { KeyRound, ArrowLeft, Boxes, History, Pencil, Trash2, X, ChevronLeft, ChevronRight, ArrowUpDown, Clock3, ListFilter, Pill, ShieldCheck, Plus, Search, RefreshCw, Package, Layers, AlertCircle, Ban } from "lucide-react";
 import StockUpload, {header} from "../components/StockUpload";
 import {p} from "../data/pharmacyConfig";
 import "./admin.css";
@@ -293,34 +294,27 @@ export default function Admin(){
       </button>
       {alertBox}
     </form> : <>
-      <div className="mast"><div className="bound">
-        <a className="identity" href="/"><img src={p.logo} alt=""/>{p.pharmacyName}</a>
-        <div className="switcher">
-          <button aria-pressed={!history} onClick={()=>showHistory(false)}><Boxes/> Inventory</button>
-          <button aria-pressed={history} onClick={()=>showHistory(true)}><History/> History</button>
-        </div>
-        <div className="profileActions">
-          <a href="/" target="_blank" rel="noopener" title="View website"><ArrowUpRight/> <span>View site</span></a>
-          <div className="account" title={email}><b>{email[0].toUpperCase()}</b><span>{stock.superAdmin?"Super admin":canManage?"Stock manager":"Read-only staff"}</span></div>
-          <button title="Change password" aria-label="Change password" disabled={busy} onClick={()=>setPasswordPanel({})}><KeyRound/></button>
-          <button title="Sign out" aria-label="Sign out" disabled={busy} onClick={()=>void run(async()=>{
-            await request("logout",{method:"POST"});location.replace("/admin");
-          })}><LogOut/></button>
-        </div>
-      </div></div>
+      <AdminSidebar email={email} busy={busy}
+        role={stock.superAdmin?"Super admin":canManage?"Stock manager":"Read-only staff"}
+        active={members?"staff":history?"history":"inventory"}
+        inventory={()=>{setMembers(null);showHistory(false)}}
+        history={()=>{setMembers(null);showHistory(true)}}
+        staff={stock.superAdmin?()=>void run(async()=>{setMembers(await request("staff"))}):undefined}
+        password={()=>setPasswordPanel({})}
+        logout={()=>void run(async()=>{await request("logout",{method:"POST"});location.replace("/admin")})}
+      />
       <fieldset disabled={busy} className="bound adminBody">
         <div className="adminBar intro"><div>
-          <h1>{history?"Stock history":"Inventory"}</h1>
-          <small><Clock3 size={14}/>{versions.length?"Last published "+stamp(versions[0].published)+" IST":"No stock published yet"}</small>
+          <h1>{members?"Staff access":history?"Stock history":"Inventory"}</h1>
+          {!members&&<small><Clock3 size={14}/>{versions.length?"Last published "+stamp(versions[0].published)+" IST":"No stock published yet"}</small>}
         </div>
         <div className="commands">
-          {stock.superAdmin&&<button className="ghost accessBtn" aria-expanded={!!members} onClick={()=>members?setMembers(null):void run(async()=>setMembers(await request("staff")))}><ShieldCheck/> Staff access</button>}
-          <button className="ghost" aria-label="Refresh" title="Refresh inventory" onClick={()=>void run(refresh)}><RefreshCw className={busy?"animate-spin":""}/></button>
-          {canManage&&!history&&<><StockUpload onUpload={file=>void run(()=>save(file))}/>
+          <button className="ghost" aria-label="Refresh" title="Refresh inventory" onClick={()=>void run(members?async()=>setMembers(await request("staff")):refresh)}><RefreshCw className={busy?"animate-spin":""}/></button>
+          {canManage&&!history&&!members&&<><StockUpload onUpload={file=>void run(()=>save(file))}/>
             <button className="btn" onClick={()=>{report("");setEdit(rows.length)}}><Plus/> Add batch</button></>}
         </div></div>
         {stock.superAdmin&&members&&<div className="panel staffPanel">
-          <div className="adminBar"><h2>Staff access</h2><button aria-label="Close staff access" onClick={()=>setMembers(null)}><X/></button></div>
+          <div className="adminBar"><h2>Manage accounts</h2><button aria-label="Close staff access" onClick={()=>setMembers(null)}><X/></button></div>
           <small>Stock managers can upload, edit and delete current stock. Suspending an account signs it out immediately.</small>
           <div className="member"><div>{email}<small>Super admin (you)</small></div>
             <button onClick={()=>setPasswordPanel({})}><KeyRound/> Change my password</button>
@@ -334,11 +328,12 @@ export default function Admin(){
             <button className="ghost" onClick={()=>setPasswordPanel({member})}><KeyRound/> Reset password</button>
           </div>)}
         </div>}
+        {edit===null&&!passwordPanel&&(busy&&!decision?<AdminAlert kind="loading" text="Please wait..." floating/>:alertBox)}
+        {!members&&<>
         {!canManage&&!history&&<div className="feedback">Read-only access for {email}. Ask the super admin to grant stock access, then click Refresh to upload and edit batches.</div>}
         {!history&&<div className="metrics">{metrics.map(([Icon,title,value],i)=><div key={title} className="panel">
           <span className={"tile tone"+i}><Icon/></span><div><small>{title}</small><strong>{value.toLocaleString("en-IN")}</strong></div>
         </div>)}</div>}
-        {edit===null&&!passwordPanel&&(busy&&!decision?<AdminAlert kind="loading" text="Please wait..." floating/>:alertBox)}
         <div className="panel listing">
           {history?<><div className="sectionTitle"><h2>Published versions</h2><span>{versions.length}</span></div>
             {versions.map(v=><div className="version" key={v.id}>
@@ -351,11 +346,11 @@ export default function Admin(){
             <div className="tools" onChange={()=>{clearSelection();go(0)}}>
               <div className="sectionTitle"><h2>Stock batches</h2><span>{matches.length}</span></div>
               <div className="lookup"><Search/><input type="search" aria-label="Search stock" value={query} onChange={e=>search(e.target.value)} placeholder="Search medicine, SKU or batch"/></div>
-              <select aria-label="Category" value={category} onChange={e=>choose(e.target.value)}><option value="">All categories</option>
+              <select aria-label="Category" title={category||"All categories"} value={category} onChange={e=>choose(e.target.value)}><option value="">All categories</option>
                 {[...new Set(rows.map(r=>r[5]))].sort().map(c=><option key={c}>{c}</option>)}</select>
               <select aria-label="Batch status" value={filter} onChange={e=>select(e.target.value)}><option value="">All statuses</option>
                 {statuses.map(s=><option key={s}>{s}</option>)}</select>
-              {(query||category||filter)&&<button onClick={reset}><X/> Clear filters</button>}
+              <button className="resetFilters" disabled={!query&&!category&&!filter} onClick={reset}><X/> Clear filters</button>
             </div>
             {matches.length>0&&<div className="selection">
               <label><input type="checkbox" checked={chosen.length===matches.length}
@@ -393,7 +388,7 @@ export default function Admin(){
             })}</tbody></table>}
             {!matches.length?<div className="blank"><span className="tile tone0">{rows.length?<ListFilter/>:<Boxes/>}</span>
               <h2>{rows.length?"No matching batches":"Your inventory is empty"}</h2>
-              {rows.length?<button onClick={reset}>Clear filters</button>:canManage?<><p>Add a batch manually or upload your complete stock list.</p>
+              {rows.length?<p>Try another search or clear the filters above.</p>:canManage?<><p>Add a batch manually or upload your complete stock list.</p>
               <button className="btn" onClick={()=>setEdit(0)}><Plus/> Add first batch</button></>:<p>Published stock will appear here.</p>}</div>:
               <div className="adminBar pager"><small>Showing {page*20+1}&ndash;{Math.min(matches.length,(page+1)*20)} of {matches.length} batches</small>
               <div className="commands"><button aria-label="Previous" disabled={!page} onClick={()=>go(page-1)}><ChevronLeft/></button>{page+1} / {Math.ceil(matches.length/20)}
@@ -401,6 +396,7 @@ export default function Admin(){
           </>}
         </div>
         {canManage&&!history&&<small className="hint">Upload a full CSV up to 8 MB. Omitted batches are removed. Use YYYY-MM-DD for expiry and 1 for held batches, 0 otherwise.</small>}
+        </>}
       </fieldset>
       {edit!==null&&<Modal wide close={()=>{if(!busy)setEdit(null)}}>
         <form onSubmit={e=>{
