@@ -29,7 +29,26 @@ export default async function handleApi(req: IncomingMessage, res: ServerRespons
       if (path === "/api/admin/stock" && req.method === "GET") {
         return reply(200, {...staff,...await dashboard(db)});
       }
-      if (!staff.superAdmin) return reply(403,{error:"Super admin access required."});
+      if (path === "/api/admin/staff") {
+        if (!staff.superAdmin) return reply(403,{error:"Super admin access required."});
+        if (req.method==="POST") {
+          let body="";
+          req.setEncoding("utf8");
+          for await(const chunk of req){
+            body+=chunk;
+            if(body.length>1024) return reply(413,{error:"Request too large."});
+          }
+          let input;
+          try {input=JSON.parse(body)} catch {return reply(400,{error:"Invalid request."})}
+          if(typeof input?.id!=="string"||!/^\d+$/.test(input.id)||typeof input.enabled!=="boolean")
+            return reply(400,{error:"Select a staff account."});
+          const updated=await db.query("UPDATE arogya.staff_account SET stock_manager=$1 WHERE id=$2 AND NOT super_admin",[input.enabled,input.id]);
+          if(!updated.rowCount) return reply(409,{error:"Account unavailable. Reopen staff access."});
+        } else if(req.method!=="GET") return reply(405,{error:"Unsupported method."});
+        const accounts=await db.query("SELECT id::text,email,stock_manager AS enabled FROM arogya.staff_account WHERE NOT super_admin ORDER BY email");
+        return reply(200,accounts.rows);
+      }
+      if (!staff.superAdmin && !staff.stockManager) return reply(403,{error:"Stock manager access required."});
       if (path === "/api/admin/batches" && req.method==="DELETE") {
         const chunks:Buffer[]=[];
         let bytes=0;
@@ -59,6 +78,7 @@ export default async function handleApi(req: IncomingMessage, res: ServerRespons
       }
       const target = path.match(/^\/api\/admin\/history\/([1-9][0-9]{0,9})$/);
       if (target && req.method === "DELETE") {
+        if(!staff.superAdmin) return reply(403,{error:"Only a super admin can delete history."});
 
         if (!await deleteSnapshot(db, Number(target[1])))
           return reply(409,{error:"Only previous snapshots can be deleted."});

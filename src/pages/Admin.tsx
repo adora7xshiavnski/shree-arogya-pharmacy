@@ -5,7 +5,8 @@ import {p} from "../data/pharmacyConfig";
 import "./admin.css";
 
 type Snapshot = {id:number; published:string; batches:number; operator:string};
-type Stock = {superAdmin?:boolean;rows:string[][]; history:Snapshot[]};
+type Member={id:string;email:string;enabled:boolean};
+type Stock = {stockManager?:boolean;superAdmin?:boolean;rows:string[][]; history:Snapshot[]};
 const labels=["SKU","Brand","Generic","Manufacturer","Strength / form","Category","Pack size","Batch","Expiry","Packs","Held","MRP","PTR","PTC"];
 const statuses=["Available","Low stock","Out of stock","Held","Expired"];
 const today=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Kolkata"}).format(new Date());
@@ -62,7 +63,31 @@ export default function Admin(){
   const [page,go]=useState(0);
   const [edit,setEdit]=useState<number|null>(null);
   const {rows,history:versions}=stock;
-  const canManage=stock.superAdmin;
+  const canManage=stock.superAdmin||stock.stockManager;
+  const [members,setMembers]=useState<Member[]|null>(null);
+  async function changeAccess(member:Member){
+    const enable=!member.enabled;
+    const ok=await confirmChange(enable?"Grant stock access?":"Revoke stock access?",
+      member.email+(enable?" will be able to upload, edit, publish and delete current stock.":" will only be able to view stock."),
+      enable?"Grant access":"Revoke access");
+    if(!ok)return;
+    await run(async()=>{
+      setMembers(await request("staff",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({id:member.id,enabled:enable})}));
+      report("Stock access updated.");
+    });
+  }
+  async function afterPublication(){
+    if("BroadcastChannel" in window){
+      const channel=new BroadcastChannel("pharmacy-stock");
+      channel.postMessage("published");
+      channel.close();
+    }
+    try{await refresh()}catch(e){
+      if(e instanceof SessionExpired) throw e;
+      throw Error("Stock saved. Refresh to load the latest inventory.");
+    }
+  }
   const current=versions[0]?.id ?? null;
   const date=today();
   const matches=rows.filter(r=>(!category||r[5]===category)&&(!filter||statuses[status(r,date)]===filter)
@@ -106,7 +131,7 @@ export default function Admin(){
     if(!await confirmChange(body instanceof File?"Publish this upload?":"Save this batch?",summary+"\n\nThis replaces current stock on the public website. The previous version stays in History.","Publish changes")) return;
     await request("publish",{...options,headers:{...options.headers,"X-Preview-Digest":review.digest}});
     setEdit(null);showHistory(false);
-    await refresh();
+    await afterPublication();
     report("Stock published.");
   }
   async function deleteSelected(){
@@ -121,7 +146,7 @@ export default function Admin(){
       const items=chosen.map(row=>({sku:row[0],batch:row[7]}));
       await request("batches",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({version:current,items})});
       clearSelection();
-      await refresh();
+      await afterPublication();
       report(count===1?"1 batch deleted.":count+" batches deleted.");
     });
   }
@@ -130,7 +155,7 @@ export default function Admin(){
     void run(async()=>{
       const params=new URLSearchParams({version:String(current),sku:row[0],batch:row[7]});
       await request("batch?"+params,{method:"DELETE"});
-      await refresh();
+      await afterPublication();
       report("Batch deleted from current stock.");
     });
   }
@@ -185,7 +210,7 @@ export default function Admin(){
         </div>
         <div className="profileActions">
           <a href="/" target="_blank" rel="noopener" title="View website"><ArrowUpRight/> <span>View site</span></a>
-          <div className="account" title={email}><b>{email[0].toUpperCase()}</b><span>{canManage?"Super admin":"Read-only staff"}</span></div>
+          <div className="account" title={email}><b>{email[0].toUpperCase()}</b><span>{stock.superAdmin?"Super admin":canManage?"Stock manager":"Read-only staff"}</span></div>
           <button title="Sign out" aria-label="Sign out" disabled={busy} onClick={()=>void run(async()=>{
             await request("logout",{method:"POST"});location.replace("/admin");
           })}><LogOut/></button>
@@ -197,10 +222,21 @@ export default function Admin(){
           <small><Clock3 size={14}/>{versions.length?"Last published "+stamp(versions[0].published)+" IST":"No stock published yet"}</small>
         </div>
         <div className="commands">
+          {stock.superAdmin&&<button className="ghost accessBtn" aria-expanded={!!members} onClick={()=>members?setMembers(null):void run(async()=>setMembers(await request("staff")))}><ShieldCheck/> Staff access</button>}
           <button className="ghost" aria-label="Refresh" title="Refresh inventory" onClick={()=>void run(refresh)}><RefreshCw className={busy?"animate-spin":""}/></button>
           {canManage&&!history&&<><StockUpload onUpload={file=>void run(()=>save(file))}/>
             <button className="btn" onClick={()=>{report("");setEdit(rows.length)}}><Plus/> Add batch</button></>}
         </div></div>
+        {stock.superAdmin&&members&&<div className="panel staffPanel">
+          <div className="adminBar"><h2>Staff access</h2><button aria-label="Close staff access" onClick={()=>setMembers(null)}><X/></button></div>
+          <small>Stock managers can upload, edit and delete current inventory. Only super admins can manage access or delete history.</small>
+          {!members.length&&<p>No other staff accounts yet.</p>}
+          {members.map(member=><div className="member" key={member.id}>
+            <div>{member.email}<small>{member.enabled?"Stock manager":"Read-only staff"}</small></div>
+            <button className={member.enabled?"danger":"btn"} onClick={()=>void changeAccess(member)}>{member.enabled?"Revoke access":"Grant access"}</button>
+          </div>)}
+        </div>}
+        {!canManage&&!history&&<div className="feedback">Read-only access for {email}. Ask the super admin to grant stock access, then click Refresh to upload and edit batches.</div>}
         {!history&&<div className="metrics">{metrics.map(([Icon,title,value],i)=><div key={title} className="panel">
           <span className={"tile tone"+i}><Icon/></span><div><small>{title}</small><strong>{value.toLocaleString("en-IN")}</strong></div>
         </div>)}</div>}
@@ -212,7 +248,7 @@ export default function Admin(){
               <span className="tile tone0"><History/></span>
               <div><strong>Version #{v.id}</strong><small>{stamp(v.published)} IST</small></div>
               <div>{v.operator}<small>{v.batches} batches</small></div>
-              {current===v.id?<span className="state s0">Current</span>:canManage?<button className="danger" onClick={()=>removeVersion(v)}><Trash2/> Delete snapshot</button>:"Archived"}
+              {current===v.id?<span className="state s0">Current</span>:stock.superAdmin?<button className="danger" onClick={()=>removeVersion(v)}><Trash2/> Delete snapshot</button>:"Archived"}
             </div>)}
             {!versions.length&&<p className="blank">Your first published inventory will appear here.</p>}</> : <>
             <div className="tools" onChange={()=>{clearSelection();go(0)}}>
@@ -231,7 +267,7 @@ export default function Admin(){
                 Select all {matches.length}{matches.length!==rows.length?" matching":""} {matches.length===1?"batch":"batches"}
               </label>
               {chosen.length>0&&<button onClick={clearSelection}>Clear selection</button>}
-              {!canManage&&<small id="stock-access">Read-only account. Sign out and sign in as Super admin to delete stock.</small>}
+              {!canManage&&<small id="stock-access">Stock manager access required.</small>}
               <button className="btn destructive" disabled={!canManage||!chosen.length}
                 aria-describedby={canManage?undefined:"stock-access"} onClick={deleteSelected}>
                 <Trash2/> Delete selected ({chosen.length})

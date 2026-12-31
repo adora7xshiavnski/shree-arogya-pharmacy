@@ -179,3 +179,8 @@
 .admin .listing tr.picked{background:#edf9f4}
 @media(max-width:880px){.admin .selection{padding:12px 16px}}
 @media(max-width:550px){.admin .selection .btn{width:100%}}
+.admin .member{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
+.admin .intro .commands{flex-wrap:wrap}
+.admin .feedback{overflow-wrap:anywhere}
+@media(max-width:550px){.admin .commands .accessBtn{grid-column:span 3;grid-row:3}}
+.admin .staffPanel{padding:20px}.admin .staffPanel>small{margin:10px 0}

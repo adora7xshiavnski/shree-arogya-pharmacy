@@ -27,6 +27,16 @@ try {
   assert.equal((await (await stock()).json()).superAdmin,false);
   assert.equal((await post("publish",{},cookie)).status,403);
   assert.equal((await fetch(base+"batch",{method:"DELETE",headers:{cookie,"X-Pharmacy-Admin":"1"}})).status,403);
+  assert.equal((await post("staff",{},cookie)).status,403);
+  await db.query("UPDATE arogya.staff_account SET stock_manager=true WHERE email=$1",[email]);
+  assert.equal((await (await stock()).json()).stockManager,true);
+  assert.equal((await post("staff",{},cookie)).status,403);
+  const preview=await fetch(base+"preview",{method:"POST",headers:{cookie,"X-Pharmacy-Admin":"1","Content-Type":"text/csv"},
+    body:"sku,brand,generic,manufacturer,form,category,pack,batch,expiry,packs,held,mrp,ptr,ptc\nTEST01,Test,Test,Test,Test,Test,Test,A01,2099-01-01,12,0,25,12,23"});
+  assert.equal(preview.status,200);
+  assert.equal((await preview.json()).usablePacks,12);
+  await db.query("UPDATE arogya.staff_account SET stock_manager=false WHERE email=$1",[email]);
+  assert.equal((await post("publish",{},cookie)).status,403);
   assert.equal((await post("logout",{},cookie)).status,200);
   assert.equal((await stock()).status,401);
   assert.equal((await post("login",{email,password:"wrong"})).status,401);

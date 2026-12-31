@@ -80,8 +80,8 @@ export async function authorize(db:Pool,req:IncomingMessage,res:ServerResponse,p
     return null;
   }
   if(session){
-    const account=await db.query("SELECT email,super_admin FROM arogya.staff_session JOIN arogya.staff_account ON staff_id=id WHERE digest=$1 AND expires_at>now()",[digest(session)]);
-    if(account.rowCount) return {email:String(account.rows[0].email),superAdmin:Boolean(account.rows[0].super_admin)};
+    const account=await db.query("SELECT email,super_admin,stock_manager FROM arogya.staff_session JOIN arogya.staff_account ON staff_id=id WHERE digest=$1 AND expires_at>now()",[digest(session)]);
+    if(account.rowCount) return {email:String(account.rows[0].email),superAdmin:Boolean(account.rows[0].super_admin),stockManager:Boolean(account.rows[0].stock_manager)};
   }
   return fail(401,"Please sign in again.");
 }

@@ -13,8 +13,9 @@ async function start() {
     return;
   }
   let loading=false;
+  let pending=false;
   async function sync(){
-    if(loading) return;
+    if(loading){pending=true;return}
     loading=true;
     try {
       const response = await fetch("/api/stock", {cache:"no-store", signal:AbortSignal.timeout(8000)});
@@ -33,7 +34,12 @@ async function start() {
     } catch { medicines.length = 0; p.lastUpdated="Unavailable"; }
     loading=false;
     root.render(<App />);
+    if(pending){pending=false;void sync()}
 
+  }
+  if("BroadcastChannel" in window){
+    const channel=new BroadcastChannel("pharmacy-stock");
+    channel.onmessage=()=>void sync();
   }
   await sync();
   window.addEventListener("focus",sync);

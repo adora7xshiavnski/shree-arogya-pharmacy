@@ -53,3 +53,5 @@ BEGIN
     UPDATE staff_account SET super_admin=true WHERE (SELECT count(*) FROM staff_account)=1;
   END IF;
 END $$;
+
+ALTER TABLE staff_account ADD COLUMN IF NOT EXISTS stock_manager boolean NOT NULL DEFAULT false;
