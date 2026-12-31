@@ -172,3 +172,10 @@
  .admin .fields{grid-template-columns:1fr}
 }
 .admin .authBrand p{color:#e2fff4}.admin .blank p,.admin dialog p{color:#526764}
+.admin .selection{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px 22px;border-top:1px solid var(--line);min-height:54px;font-size:13px}
+.admin .selection label{display:flex;flex:none;align-items:center;gap:12px;cursor:pointer}
+.admin .selection .btn{margin-left:auto;min-height:36px;padding:7px 12px;font-size:13px}
+.admin input[type=checkbox]{appearance:auto;accent-color:var(--accent);width:18px;height:18px;min-height:18px;flex:none;padding:0;cursor:pointer}
+.admin .listing tr.picked{background:#edf9f4}
+@media(max-width:880px){.admin .selection{padding:12px 16px}}
+@media(max-width:550px){.admin .selection .btn{width:100%}}

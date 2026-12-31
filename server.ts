@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { authorize } from "./inventory/auth.ts";
-import { openStock, catalog, publish, dashboard, deleteSnapshot, deleteBatch } from "./inventory/store.ts";
+import { openStock, catalog, publish, dashboard, deleteSnapshot, deleteBatch, deleteBatches } from "./inventory/store.ts";
 import { p } from "./src/data/pharmacyConfig.ts";
 const db = openStock();
 const types: Record<string, string> = {
@@ -39,6 +39,24 @@ const server = createServer(async (req, res) => {
         return reply(200, {...staff,...await dashboard(db)});
       }
       if (!staff.superAdmin) return reply(403,{error:"Super admin access required."});
+      if (path === "/api/admin/batches" && req.method==="DELETE") {
+        const chunks:Buffer[]=[];
+        let bytes=0;
+        for await (const chunk of req) {
+          bytes+=chunk.length;
+          if(bytes>16*1024*1024) return reply(413,{error:"Selection too large. Delete fewer batches."});
+          chunks.push(chunk);
+        }
+        let input;
+        try { input=JSON.parse(Buffer.concat(chunks).toString()); }
+        catch { return reply(400,{error:"Invalid selection."}); }
+        if(!Number.isSafeInteger(input?.version)||!Array.isArray(input.items)||!input.items.length||
+           !input.items.every((item:{sku:string;batch:string})=>typeof item?.sku==="string"&&item.sku&&typeof item.batch==="string"&&item.batch))
+          return reply(400,{error:"Select valid batches."});
+        if(!await deleteBatches(db,input.version,input.items,staff.email))
+          return reply(409,{error:"Selection no longer matches inventory. Refresh before deleting."});
+        return reply(200,{deleted:input.items.length});
+      }
       if (path === "/api/admin/batch" && req.method==="DELETE") {
         const params=new URL(req.url!,"http://localhost").searchParams;
         const version=Number(params.get("version"));

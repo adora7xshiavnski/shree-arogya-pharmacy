@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {openStock,publish,catalog,dashboard,deleteSnapshot,deleteBatch} from "./store.ts";
+import {openStock,publish,catalog,dashboard,deleteSnapshot,deleteBatch,deleteBatches} from "./store.ts";
 // Pin one pooled connection and emulate importer transactions with savepoints.
 // All fixture objects disappear when the outer transaction rolls back.
 const pool=openStock();
@@ -59,6 +59,19 @@ const last=(await dashboard(db)).history[0].id;
 assert.equal(await deleteBatch(db,last,"TEST01","A02","tester"),true);
 assert.deepEqual((await dashboard(db)).rows,[]);
 assert.deepEqual((await catalog(db,true))!.medicines,[]);
+const more=await load(csv);
+await load(csv,false,more.digest);
+const before=await dashboard(db);
+const id=before.history[0].id;
+const items=before.rows.map(r=>({sku:r[0],batch:r[7]}));
+assert.equal(await deleteBatches(db,id,[],"tester"),false);
+assert.equal(await deleteBatches(db,id,[items[0],items[0]],"tester"),false);
+assert.equal(await deleteBatches(db,id,[items[0],{sku:"unknown",batch:"bad"}],"tester"),false);
+assert.deepEqual(await dashboard(db),before);
+assert.equal(await deleteBatches(db,id,items,"tester"),true);
+assert.equal((await dashboard(db)).history.length,before.history.length+1);
+assert.deepEqual((await dashboard(db)).rows,[]);
+assert.deepEqual((await catalog(db,false))!.medicines,[]);
  } finally {
   await client.query("ROLLBACK");
   client.release();

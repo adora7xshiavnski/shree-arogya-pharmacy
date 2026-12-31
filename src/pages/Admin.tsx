@@ -57,6 +57,8 @@ export default function Admin(){
   const [query,search]=useState("");
   const [category,choose]=useState("");
   const [filter,select]=useState("");
+  const [selected,setSelected]=useState<Set<string[]>>(new Set());
+  function clearSelection(){setSelected(new Set())}
   const [page,go]=useState(0);
   const [edit,setEdit]=useState<number|null>(null);
   const {rows,history:versions}=stock;
@@ -66,7 +68,8 @@ export default function Admin(){
   const matches=rows.filter(r=>(!category||r[5]===category)&&(!filter||statuses[status(r,date)]===filter)
     && r.slice(0,9).join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   matches.sort((a,b)=>sort.dir*(sort.key===11?Number(a[11])-Number(b[11]):a[sort.key].localeCompare(b[sort.key],"en",{numeric:true})));
-  function reset(){search("");choose("");select("");go(0)}
+  const chosen=matches.filter(row=>selected.has(row));
+  function reset(){clearSelection();search("");choose("");select("");go(0)}
   async function run(action:()=>Promise<void>){
     setBusy(true); report("");
     try {await action()} catch(e){
@@ -105,6 +108,21 @@ export default function Admin(){
     setEdit(null);showHistory(false);
     await refresh();
     report("Stock published.");
+  }
+  async function deleteSelected(){
+    const count=chosen.length;
+    const packs=chosen.reduce((sum,row)=>sum+Number(row[9]),0);
+    const title=count===rows.length?"Delete all stock?":"Delete "+count+" selected "+(count===1?"batch?":"batches?");
+    const details=count+" "+(count===1?"batch":"batches")+" containing "+packs.toLocaleString("en-IN")+" packs will be removed from current inventory. "+
+      (count===rows.length?"This will empty the public stock list. ":"")+"Previous snapshots will remain in History.";
+    if(!count||!await confirmChange(title,details,"Delete selected")) return;
+    void run(async()=>{
+      const items=chosen.map(row=>({sku:row[0],batch:row[7]}));
+      await request("batches",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({version:current,items})});
+      clearSelection();
+      await refresh();
+      report(count===1?"1 batch deleted.":count+" batches deleted.");
+    });
   }
   async function removeBatch(row:string[]){
     if(!await confirmChange("Delete batch "+row[7]+"?",row[1]+" will lose this batch of "+row[9]+" packs. Previous snapshots will be retained.","Delete batch")) return;
@@ -196,7 +214,7 @@ export default function Admin(){
               {current===v.id?<span className="state s0">Current</span>:canManage?<button className="danger" onClick={()=>removeVersion(v)}><Trash2/> Delete snapshot</button>:"Archived"}
             </div>)}
             {!versions.length&&<p className="blank">Your first published inventory will appear here.</p>}</> : <>
-            <div className="tools" onChange={()=>go(0)}>
+            <div className="tools" onChange={()=>{clearSelection();go(0)}}>
               <div className="sectionTitle"><h2>Stock batches</h2><span>{matches.length}</span></div>
               <div className="lookup"><Search/><input type="search" aria-label="Search stock" value={query} onChange={e=>search(e.target.value)} placeholder="Search medicine, SKU or batch"/></div>
               <select aria-label="Category" value={category} onChange={e=>choose(e.target.value)}><option value="">All categories</option>
@@ -205,6 +223,17 @@ export default function Admin(){
                 {statuses.map(s=><option key={s}>{s}</option>)}</select>
               {(query||category||filter)&&<button onClick={reset}><X/> Clear filters</button>}
             </div>
+            {canManage&&matches.length>0&&<div className="selection">
+              <label><input type="checkbox" checked={chosen.length===matches.length}
+                ref={el=>{if(el) el.indeterminate=chosen.length>0&&chosen.length<matches.length}}
+                onChange={e=>setSelected(e.target.checked?new Set(matches):new Set())}/>
+                Select all {matches.length}{matches.length!==rows.length?" matching":""} {matches.length===1?"batch":"batches"}
+              </label>
+              {chosen.length>0&&<>
+                <button onClick={clearSelection}>Clear selection</button>
+                <button className="btn destructive" onClick={deleteSelected}><Trash2/> Delete selected ({chosen.length})</button>
+              </>}
+            </div>}
             {!!matches.length&&<table><thead><tr>
               {([["Medicine",1],["Batch",7],["Expiry",8],["Packs",9],["MRP",11]] as const).map(([label,key])=>
                 <th key={key} aria-sort={sort.key===key?(sort.dir===1?"ascending":"descending"):"none"}><button onClick={()=>{order({key,dir:sort.key===key?-sort.dir:1});go(0)}}>{label} <ArrowUpDown/></button></th>)}
@@ -212,7 +241,13 @@ export default function Admin(){
             </tr></thead>
             <tbody>{matches.slice(page*20,page*20+20).map(row=>{
               const i=rows.indexOf(row),state=status(row,date);
-              return <tr key={i}><td><div className="drugName"><span className="tile"><Pill/></span><div><strong>{row[1]} &middot; {row[4]}</strong><small>{row[0]} &middot; {row[2]} &middot; {row[6]}</small></div></div></td>
+              return <tr key={i} className={selected.has(row)?"picked":""}><td><div className="drugName">
+                {canManage&&<input type="checkbox" aria-label={"Select "+row[0]+" batch "+row[7]} checked={selected.has(row)}
+                  onChange={e=>{
+                    const next=new Set(selected);
+                    if(e.target.checked) next.add(row); else next.delete(row);
+                    setSelected(next);
+                  }}/> }<span className="tile"><Pill/></span><div><strong>{row[1]} &middot; {row[4]}</strong><small>{row[0]} &middot; {row[2]} &middot; {row[6]}</small></div></div></td>
                 <td data-field="Batch">{row[7]}</td><td data-field="Expiry">{expiry(row[8])}</td><td data-field="Packs"><strong>{row[9]}</strong></td><td data-field="MRP">&#8377;{Number(row[11]).toFixed(2)}</td>
                 <td><span className={"state s"+state}>{statuses[state]}</span></td>
                 {canManage&&<td><div className="rowActions">

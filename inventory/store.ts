@@ -111,24 +111,36 @@ export async function deleteSnapshot(pool:Pool, id:number) {
 
 // Create a new version even for an empty inventory so older stock never resurfaces.
 export async function deleteBatch(pool:Pool,version:number,sku:string,batch:string,operator:string){
+  return deleteBatches(pool,version,[{sku,batch}],operator);
+}
+
+export async function deleteBatches(pool:Pool,version:number,items:{sku:string;batch:string}[],operator:string){
+  if(!items.length) return false;
   const db=await pool.connect();
   try {
     await db.query("BEGIN");
     await db.query("SET LOCAL search_path=arogya");
     await db.query("LOCK TABLE publication IN SHARE ROW EXCLUSIVE MODE");
+    const digest=createHash("sha256").update(JSON.stringify(["delete",version,items])).digest("hex");
     const result=await db.query(`
       INSERT INTO publication(operator,digest,hospital)
-      SELECT $4,$5,hospital FROM publication WHERE id=$1 AND id=(SELECT max(id) FROM publication)
-      AND EXISTS(SELECT 1 FROM lot WHERE version=$1 AND sku=$2 AND batch=$3)
-      RETURNING id`,[version,sku,batch,operator,createHash("sha256").update(JSON.stringify(["delete",version,sku,batch])).digest("hex")]);
+      SELECT $2,$3,hospital FROM publication WHERE id=$1 AND id=(SELECT max(id) FROM publication)
+      RETURNING id`,[version,operator,digest]);
     if(!result.rowCount){await db.query("ROLLBACK");return false}
-    const args=[version,sku,batch,result.rows[0].id];
+    const args=[version,result.rows[0].id];
     await db.query(`INSERT INTO product
-      SELECT $4,sku,brand,generic,manufacturer,form,category,pack FROM product p
-      WHERE version=$1 AND EXISTS(SELECT 1 FROM lot l WHERE l.version=$1 AND l.sku=p.sku
-        AND NOT(l.sku=$2 AND l.batch=$3))`,args);
-    await db.query(`INSERT INTO lot SELECT $4,sku,batch,expiry,packs,held,mrp,ptr,ptc
-      FROM lot WHERE version=$1 AND NOT(sku=$2 AND batch=$3)`,args);
+      SELECT $2,sku,brand,generic,manufacturer,form,category,pack FROM product WHERE version=$1`,args);
+    const copied=await db.query(`INSERT INTO lot
+      SELECT $2,sku,batch,expiry,packs,held,mrp,ptr,ptc FROM lot WHERE version=$1
+      AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS chosen(sku text,batch text)
+                      WHERE chosen.sku=lot.sku AND chosen.batch=lot.batch)`,[...args,JSON.stringify(items)]);
+    const original=await db.query("SELECT count(*)::int AS total FROM lot WHERE version=$1",[version]);
+    if(original.rows[0].total - (copied.rowCount??0)!==items.length){
+      await db.query("ROLLBACK");
+      return false;
+    }
+    await db.query(`DELETE FROM product p WHERE version=$1
+      AND NOT EXISTS (SELECT 1 FROM lot WHERE version=p.version AND sku=p.sku)`,[args[1]]);
     await db.query("COMMIT");
     return true;
   } catch(e){await db.query("ROLLBACK");throw e}
