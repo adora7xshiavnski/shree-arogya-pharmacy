@@ -1,3 +1,11 @@
 node_modules
 dist
 .qa
+
+/private-stock/
+
+.env*
+!.env.example
+
+# Excel temporary lock files
+~$*.xlsx

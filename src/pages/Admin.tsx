@@ -1,0 +1,263 @@
+import { useEffect, useState, useRef, type ReactNode } from "react";
+import { ArrowLeft, ArrowUpRight, Boxes, History, Pencil, Trash2, X, ChevronLeft, ChevronRight, ArrowUpDown, Clock3, ListFilter, Pill, ShieldCheck, LogOut, Plus, Search, RefreshCw, Package, Layers, AlertCircle, Ban } from "lucide-react";
+import StockUpload, {header} from "../components/StockUpload";
+import {p} from "../data/pharmacyConfig";
+import "./admin.css";
+
+type Snapshot = {id:number; published:string; batches:number; operator:string};
+type Stock = {superAdmin?:boolean;rows:string[][]; history:Snapshot[]};
+const labels=["SKU","Brand","Generic","Manufacturer","Strength / form","Category","Pack size","Batch","Expiry","Packs","Held","MRP","PTR","PTC"];
+const statuses=["Available","Low stock","Out of stock","Held","Expired"];
+const today=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Kolkata"}).format(new Date());
+function status(row:string[],date:string){
+  return row[8]<date ? 4 : row[10]==="1" ? 3 : +row[9]===0 ? 2 : +row[9]<=5 ? 1 : 0;
+}
+function encode(rows:string[][]) {
+  return header+"\n"+rows.map(row=>row.map(x=>'"'+x.replaceAll('"','""')+'"').join(",")).join("\n");
+}
+async function request(path:string,options:RequestInit={}) {
+  const res=await fetch("/api/admin/"+path,{...options,cache:"no-store",redirect:"error",
+    headers:{"X-Pharmacy-Admin":"1",...options.headers}});
+  if(!res.headers.get("content-type")?.includes("application/json")) throw Error("Start the pharmacy server to access stock.");
+  const result=await res.json();
+  if(res.status===401 && path!=="login") throw new SessionExpired();
+  if(!res.ok) throw Error(result.error);
+  return result;
+}
+
+class SessionExpired extends Error {}
+
+function Modal({children,close,wide=false}:{children:ReactNode;close:()=>void;wide?:boolean}){
+  const ref=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{const d=ref.current!;d.showModal();return ()=>d.close()},[]);
+  return <dialog ref={ref} className={wide?"sheet":""} aria-labelledby={wide?"editTitle":"decisionTitle"}
+    onCancel={e=>{e.preventDefault();close()}}>{children}</dialog>;
+}
+const stamp=(value:string)=>new Date(value).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"});
+const expiry=(value:string)=>new Date(value+"T00:00:00Z").toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric",timeZone:"UTC"});
+
+export default function Admin(){
+  const [decision,ask]=useState<{title:string;description:string;action:string;finish:(ok:boolean)=>void}|null>(null);
+  function confirmChange(title:string,description:string,action:string){
+    return new Promise<boolean>(resolve=>ask({title,description,action,finish:ok=>{ask(null);resolve(ok)}}));
+  }
+  const [sort,order]=useState({key:1,dir:1});
+
+  const [email,login]=useState("");
+  const [checking,check]=useState(true);
+  const [signup,setSignup]=useState(location.hash==="#signup");
+  const [stock,setStock]=useState<Stock>({rows:[],history:[]});
+  const [message,report]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [history,setHistory]=useState(location.hash==="#history");
+  function showHistory(value:boolean){
+    setHistory(value);
+    window.history.replaceState(null,"",value?"/admin#history":"/admin");
+  }
+  const [query,search]=useState("");
+  const [category,choose]=useState("");
+  const [filter,select]=useState("");
+  const [page,go]=useState(0);
+  const [edit,setEdit]=useState<number|null>(null);
+  const {rows,history:versions}=stock;
+  const canManage=stock.superAdmin;
+  const current=versions[0]?.id ?? null;
+  const date=today();
+  const matches=rows.filter(r=>(!category||r[5]===category)&&(!filter||statuses[status(r,date)]===filter)
+    && r.slice(0,9).join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  matches.sort((a,b)=>sort.dir*(sort.key===11?Number(a[11])-Number(b[11]):a[sort.key].localeCompare(b[sort.key],"en",{numeric:true})));
+  function reset(){search("");choose("");select("");go(0)}
+  async function run(action:()=>Promise<void>){
+    setBusy(true); report("");
+    try {await action()} catch(e){
+      if(e instanceof SessionExpired) location.replace("/admin");
+      else report(e instanceof Error?e.message:"Request failed. Refresh and try again.");
+    }
+    finally {setBusy(false)}
+  }
+  async function restore(){
+    const data=await request("stock");
+    setStock(data);
+    if(location.hash==="#signup") window.history.replaceState(null,"","/admin");
+    login(data.email);
+  }
+  useEffect(()=>{
+    restore().catch(e=>{if(!(e instanceof SessionExpired)) report(e.message)})
+      .finally(()=>check(false));
+    function onShow(e:PageTransitionEvent){if(e.persisted) location.reload()}
+    window.addEventListener("pageshow",onShow);
+    return ()=>window.removeEventListener("pageshow",onShow);
+  },[]);
+  async function refresh(){
+    setStock(await request("stock")); reset();
+  }
+  async function save(body:File|string){
+    const size=typeof body==="string"?new Blob([body]).size:body.size;
+    if(!size||size>8388608) throw Error("Choose a non-empty CSV up to 8 MB.");
+    const options={method:"POST",body,headers:{"Content-Type":"text/csv"}};
+    const review=await request("preview",options);
+    if(review.previous!==current) throw Error("Stock changed. Cancel edits and refresh before continuing.");
+    const removed:string[]=review.removed;
+    const summary=review.products+" products, "+review.batches+" batches, "+review.usablePacks+" usable packs.\n"+
+      removed.length+" products removed. "+removed.slice(0,20).join(", ")+(removed.length>20?" …":"");
+    if(!await confirmChange(body instanceof File?"Publish this upload?":"Save this batch?",summary+"\n\nThis replaces current stock on the public website. The previous version stays in History.","Publish changes")) return;
+    await request("publish",{...options,headers:{...options.headers,"X-Preview-Digest":review.digest}});
+    setEdit(null);showHistory(false);
+    await refresh();
+    report("Stock published.");
+  }
+  async function removeBatch(row:string[]){
+    if(!await confirmChange("Delete batch "+row[7]+"?",row[1]+" will lose this batch of "+row[9]+" packs. Previous snapshots will be retained.","Delete batch")) return;
+    void run(async()=>{
+      const params=new URLSearchParams({version:String(current),sku:row[0],batch:row[7]});
+      await request("batch?"+params,{method:"DELETE"});
+      await refresh();
+      report("Batch deleted from current stock.");
+    });
+  }
+  async function removeVersion(v:Snapshot){
+    if(!await confirmChange("Delete snapshot #"+v.id+"?","This permanently removes the saved version with "+v.batches+" batches. Current stock stays unchanged.","Delete snapshot")) return;
+    void run(async()=>{
+      await request("history/"+v.id,{method:"DELETE"});
+      setStock({...stock,history:versions.filter(x=>x.id!==v.id)});
+      report("Previous snapshot deleted.");
+    });
+  }
+  const metrics=[
+    [Package,"Total products",new Set(rows.map(r=>r[0])).size],
+    [Layers,"Usable packs",rows.reduce((n,r)=>n+(status(r,date)<2?+r[9]:0),0)],
+    [AlertCircle,"Low stock",rows.filter(r=>status(r,date)===1).length],
+    [Ban,"Expired or held",rows.filter(r=>status(r,date)>=3).length],
+  ] as const;
+  return <main className={email?"admin":"admin auth"}>
+    <title>Stock dashboard | {p.pharmacyName}</title>
+    {!email&&<div className="authBrand"><a href="/"><ArrowLeft size={17}/> Back to pharmacy</a>
+      <div><img src={p.logo} width="62" alt=""/><h2>{p.pharmacyName}</h2><p>Stock management</p></div></div>}
+    {checking ? <p className="panel login" role="status">Checking your session...</p> : !email ? <form key={String(signup)} className="panel login" onSubmit={e=>{
+      e.preventDefault();
+      const values=new FormData(e.currentTarget);
+      void run(async()=>{
+        await request(signup?"signup":"login",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(Object.fromEntries(values))});
+        await restore();
+      });
+    }}>
+      <span className="eyebrow"><ShieldCheck size={17}/> Staff portal</span>
+      <h1>{signup?"Create staff account":"Staff sign in"}</h1>
+      
+      <label>Email<input type="email" name="email" autoComplete="username" maxLength={254} required/></label>
+      <label>Password<input type="password" name="password" autoComplete={signup?"new-password":"current-password"}
+        minLength={signup?12:1} maxLength={256} required/></label>
+      {signup&&<>
+        <small>Use at least 12 characters for your password. Ask the store owner for the signup code (ADMIN_SIGNUP_CODE).</small>
+        <label>Staff signup code<input name="code" type="password" autoComplete="off" required/></label>
+      </>}
+      <button className="btn" disabled={busy}>{busy?"Please wait...":signup?"Create account":"Sign in"}</button>
+      <button type="button" disabled={busy} onClick={()=>{report("");window.history.replaceState(null,"",signup?"/admin":"/admin#signup");setSignup(!signup)}}>
+        {signup?"Already registered? Sign in":"New staff member? Sign up"}
+      </button>
+      {message&&<p role="alert">{message}</p>}
+    </form> : <>
+      <div className="mast"><div className="bound">
+        <a className="identity" href="/"><img src={p.logo} alt=""/>{p.pharmacyName}</a>
+        <div className="switcher">
+          <button aria-pressed={!history} onClick={()=>showHistory(false)}><Boxes/> Inventory</button>
+          <button aria-pressed={history} onClick={()=>showHistory(true)}><History/> History</button>
+        </div>
+        <div className="profileActions">
+          <a href="/" target="_blank" rel="noopener" title="View website"><ArrowUpRight/> <span>View site</span></a>
+          <div className="account" title={email}><b>{email[0].toUpperCase()}</b><span>{canManage?"Super admin":"Read-only staff"}</span></div>
+          <button title="Sign out" aria-label="Sign out" disabled={busy} onClick={()=>void run(async()=>{
+            await request("logout",{method:"POST"});location.replace("/admin");
+          })}><LogOut/></button>
+        </div>
+      </div></div>
+      <fieldset disabled={busy} className="bound adminBody">
+        <div className="adminBar intro"><div>
+          <h1>{history?"Stock history":"Inventory"}</h1>
+          <small><Clock3 size={14}/>{versions.length?"Last published "+stamp(versions[0].published)+" IST":"No stock published yet"}</small>
+        </div>
+        <div className="commands">
+          <button className="ghost" aria-label="Refresh" title="Refresh inventory" onClick={()=>void run(refresh)}><RefreshCw className={busy?"animate-spin":""}/></button>
+          {canManage&&!history&&<><StockUpload onUpload={file=>void run(()=>save(file))}/>
+            <button className="btn" onClick={()=>{report("");setEdit(rows.length)}}><Plus/> Add batch</button></>}
+        </div></div>
+        {!history&&<div className="metrics">{metrics.map(([Icon,title,value],i)=><div key={title} className="panel">
+          <span className={"tile tone"+i}><Icon/></span><div><small>{title}</small><strong>{value.toLocaleString("en-IN")}</strong></div>
+        </div>)}</div>}
+        {edit===null&&<div role="status" className="feedback">{busy&&!decision?"Updating inventory...":message}
+          {!busy&&message&&<button aria-label="Dismiss" onClick={()=>report("")}><X/></button>}</div>}
+        <div className="panel listing">
+          {history?<><div className="sectionTitle"><h2>Published versions</h2><span>{versions.length}</span></div>
+            {versions.map(v=><div className="version" key={v.id}>
+              <span className="tile tone0"><History/></span>
+              <div><strong>Version #{v.id}</strong><small>{stamp(v.published)} IST</small></div>
+              <div>{v.operator}<small>{v.batches} batches</small></div>
+              {current===v.id?<span className="state s0">Current</span>:canManage?<button className="danger" onClick={()=>removeVersion(v)}><Trash2/> Delete snapshot</button>:"Archived"}
+            </div>)}
+            {!versions.length&&<p className="blank">Your first published inventory will appear here.</p>}</> : <>
+            <div className="tools" onChange={()=>go(0)}>
+              <div className="sectionTitle"><h2>Stock batches</h2><span>{matches.length}</span></div>
+              <div className="lookup"><Search/><input type="search" aria-label="Search stock" value={query} onChange={e=>search(e.target.value)} placeholder="Search medicine, SKU or batch"/></div>
+              <select aria-label="Category" value={category} onChange={e=>choose(e.target.value)}><option value="">All categories</option>
+                {[...new Set(rows.map(r=>r[5]))].sort().map(c=><option key={c}>{c}</option>)}</select>
+              <select aria-label="Batch status" value={filter} onChange={e=>select(e.target.value)}><option value="">All statuses</option>
+                {statuses.map(s=><option key={s}>{s}</option>)}</select>
+              {(query||category||filter)&&<button onClick={reset}><X/> Clear filters</button>}
+            </div>
+            {!!matches.length&&<table><thead><tr>
+              {([["Medicine",1],["Batch",7],["Expiry",8],["Packs",9],["MRP",11]] as const).map(([label,key])=>
+                <th key={key} aria-sort={sort.key===key?(sort.dir===1?"ascending":"descending"):"none"}><button onClick={()=>{order({key,dir:sort.key===key?-sort.dir:1});go(0)}}>{label} <ArrowUpDown/></button></th>)}
+              <th>Status</th>{canManage&&<th>Actions</th>}
+            </tr></thead>
+            <tbody>{matches.slice(page*20,page*20+20).map(row=>{
+              const i=rows.indexOf(row),state=status(row,date);
+              return <tr key={i}><td><div className="drugName"><span className="tile"><Pill/></span><div><strong>{row[1]} &middot; {row[4]}</strong><small>{row[0]} &middot; {row[2]} &middot; {row[6]}</small></div></div></td>
+                <td data-field="Batch">{row[7]}</td><td data-field="Expiry">{expiry(row[8])}</td><td data-field="Packs"><strong>{row[9]}</strong></td><td data-field="MRP">&#8377;{Number(row[11]).toFixed(2)}</td>
+                <td><span className={"state s"+state}>{statuses[state]}</span></td>
+                {canManage&&<td><div className="rowActions">
+                  <button title="Edit" aria-label={"Edit batch "+row[7]} onClick={()=>{report("");setEdit(i)}}><Pencil/><span>Edit</span></button>
+                  <button className="danger" title="Delete" aria-label={"Delete batch "+row[7]} onClick={()=>removeBatch(row)}><Trash2/><span>Delete</span></button>
+                </div></td>}</tr>;
+            })}</tbody></table>}
+            {!matches.length?<div className="blank"><span className="tile tone0">{rows.length?<ListFilter/>:<Boxes/>}</span>
+              <h2>{rows.length?"No matching batches":"Your inventory is empty"}</h2>
+              {rows.length?<button onClick={reset}>Clear filters</button>:canManage?<><p>Add a batch manually or upload your complete stock list.</p>
+              <button className="btn" onClick={()=>setEdit(0)}><Plus/> Add first batch</button></>:<p>Published stock will appear here.</p>}</div>:
+              <div className="adminBar pager"><small>Showing {page*20+1}&ndash;{Math.min(matches.length,(page+1)*20)} of {matches.length} batches</small>
+              <div className="commands"><button aria-label="Previous" disabled={!page} onClick={()=>go(page-1)}><ChevronLeft/></button>{page+1} / {Math.ceil(matches.length/20)}
+                <button aria-label="Next" disabled={(page+1)*20>=matches.length} onClick={()=>go(page+1)}><ChevronRight/></button></div></div>}
+          </>}
+        </div>
+        {canManage&&!history&&<small className="hint">Upload a full CSV up to 8 MB. Omitted batches are removed. Use YYYY-MM-DD for expiry and 1 for held batches, 0 otherwise.</small>}
+      </fieldset>
+      {edit!==null&&<Modal wide close={()=>{if(!busy)setEdit(null)}}>
+        <form onSubmit={e=>{
+          e.preventDefault();
+          const data=new FormData(e.currentTarget);
+          const next=rows.slice();
+          next[edit]=labels.map((_,i)=>String(data.get(String(i))).trim());
+          void run(()=>save(encode(next)));
+        }}>
+          <div className="adminBar"><h2 id="editTitle">{edit===rows.length?"Add batch":"Edit batch"}</h2>
+          <button type="button" disabled={busy} aria-label="Close" onClick={()=>setEdit(null)}><X/></button></div>
+          <small>Keep product details consistent across batches of the same SKU.</small>
+          {["Product details","Batch & quantity","Price per pack (INR)"].map((name,n)=><fieldset key={name} disabled={busy}>
+            <legend>{name}</legend><div className="fields">{labels.map((label,i)=> (i<7?0:i<11?1:2)===n&&<label key={label}>{label}{i>=12&&!p.hospitalPharmacyMode?" (optional)":""}
+              {i===10?<select name="10" defaultValue={rows[edit]?.[10]??"0"}><option value="0">No</option><option value="1">Yes</option></select>:
+              <input name={String(i)} defaultValue={rows[edit]?.[i]} required={i<12||p.hospitalPharmacyMode}
+                type={i===8?"date":i>=9?"number":"text"} min={i===11?0.01:0} step={i>10?"0.01":"1"}/>}
+            </label>)}</div></fieldset>)}
+          <div role="alert">{message}</div>
+          <div className="commands"><button type="button" disabled={busy} onClick={()=>{setEdit(null);report("")}}>Cancel</button>
+          <button className="btn" disabled={busy}>{busy?"Checking...":"Review changes"}</button></div>
+        </form>
+      </Modal>}
+      {decision&&<Modal close={()=>decision.finish(false)}>
+        <h2 id="decisionTitle">{decision.title}</h2><p>{decision.description}</p>
+        <div className="commands"><button onClick={()=>decision.finish(false)}>Cancel</button>
+        <button className={decision.action.startsWith("Delete")?"btn destructive":"btn"} onClick={()=>decision.finish(true)}>{decision.action}</button></div>
+      </Modal>}
+    </>}
+  </main>;
+}

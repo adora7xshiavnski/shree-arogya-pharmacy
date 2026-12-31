@@ -17,11 +17,11 @@ export default function Footer() {
         {p.address} · <a href={call}>{p.phone}</a> ·{" "}
         <a href={"mailto:" + p.email}>{p.email}</a>
         <hr className="my-5 opacity-20" />
-        {p.demo && "Demo website with fictional records. "}For information only.
+        {p.demo && "Pharmacy profile contains sample details. "}For information only.
         Confirm availability with the store. No patient information is collected
         here. External links follow their own privacy policies.
         <br />
-        Last updated {p.lastUpdated}
+        Last updated {p.lastUpdated} ? <a href="/admin">Staff dashboard</a>
       </div>
     </footer>
   );

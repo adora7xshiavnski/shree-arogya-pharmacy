@@ -1,0 +1,14 @@
+﻿sku,brand,generic,manufacturer,form,category,pack,batch,expiry,packs,held,mrp,ptr,ptc
+DEMO001,Paracetamol,Paracetamol,Sample Supplier Labs,500 mg tablet,General Medicines,10 tablets,LOT001A,2029-01-28,11,0,20.0,10.0,18.0
+DEMO002,Metformin,Metformin,Sample Supplier Labs,500 mg tablet,Diabetes Care,10 tablets,LOT002A,2030-02-28,4,0,35.0,17.5,33.0
+DEMO003,Amlodipine,Amlodipine,Sample Supplier Labs,5 mg tablet,Heart Care,15 tablets,LOT003A,2028-03-28,13,0,45.0,22.5,43.0
+DEMO004,Vitamin C,Vitamin C,Sample Supplier Labs,500 mg chewable,Vitamins,10 tablets,LOT004A,2029-04-28,0,0,60.0,30.0,58.0
+DEMO005,Adhesive strips,Adhesive strips,Sample Supplier Labs,Standard,First Aid,10 strips,LOT005A,2030-05-28,15,0,40.0,20.0,38.0
+DEMO006,Hand wash,Hand wash,Sample Supplier Labs,Liquid,Personal Care,250 ml,LOT006A,2028-06-28,4,0,90.0,45.0,88.0
+DEMO007,Thermometer,Thermometer,Sample Supplier Labs,Digital,Medical Devices,1 unit,LOT007A,2029-07-28,17,0,250.0,125.0,248.0
+DEMO008,Cetirizine,Cetirizine,Sample Supplier Labs,10 mg tablet,General Medicines,10 tablets,LOT008A,2030-08-28,0,0,18.0,9.0,16.0
+DEMO009,Gauze,Gauze,Sample Supplier Labs,Sterile,First Aid,5 pads,LOT009A,2028-09-28,19,0,50.0,25.0,48.0
+DEMO010,Glucose test strips,Glucose test strips,Sample Supplier Labs,Strips,Diabetes Care,25 strips,LOT010A,2029-10-28,4,0,480.0,240.0,478.0
+DEMO001,Paracetamol,Paracetamol,Sample Supplier Labs,500 mg tablet,General Medicines,10 tablets,LOT001B,2029-05-31,7,0,20.0,10.0,18.0
+DEMO002,Metformin,Metformin,Sample Supplier Labs,500 mg tablet,Diabetes Care,10 tablets,LOT002B,2029-06-30,7,1,35.0,17.5,33.0
+DEMO008,Cetirizine,Cetirizine,Sample Supplier Labs,10 mg tablet,General Medicines,10 tablets,LOT008B,2025-08-31,7,0,18.0,9.0,16.0

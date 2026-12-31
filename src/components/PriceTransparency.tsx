@@ -29,8 +29,8 @@ export default function PriceTransparency() {
             </tr>
           </thead>
           <tbody>
-            {medicines.map((m) => (
-              <tr key={m.name + m.form + m.pack}>
+            {medicines.map((m,i) => (
+              <tr key={i}>
                 <td>
                   {m.name} · {m.form}
                 </td>

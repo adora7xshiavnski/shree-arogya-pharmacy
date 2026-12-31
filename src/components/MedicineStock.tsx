@@ -20,20 +20,27 @@ export default function MedicineStock({
   const [query, search] = useState(initialSearch),
     [category, choose] = useState(""),
     [status, select] = useState(""),
-    [page, go] = useState(0);
+    [requestedPage, go] = useState(0);
+  if (!medicines.length) return (
+    <section id="medicine" className="wrap blockArea">
+      <h2>{p.lastUpdated==="Unavailable"?"Medicine stock unavailable":"No medicines currently in stock"}</h2>
+      <p role="status">Please call {p.phone} to confirm availability and prices.</p>
+    </section>
+  );
   const results = medicines.filter(
     (m) =>
       m.name.toLowerCase().includes(query.trim().toLowerCase()) &&
       (!category || category === m.category) &&
       (!status || status === m.status),
   );
+  const page=Math.min(requestedPage, Math.max(0, Math.ceil(results.length/5)-1));
   const rows = results.slice(page * 5, page * 5 + 5);
   return (
     <section id="medicine" className="tint">
       <div className="wrap blockArea">
-        <div className="heading">
+        <div className="heading flex-wrap">
           <h2>Weekly Medicine Stock</h2>
-          {p.demo && <span className="badge">Sample data</span>}
+
         </div>
         <div className="dates">
           <span>
@@ -76,7 +83,7 @@ export default function MedicineStock({
             onChange={(e) => select(e.target.value)}
           >
             <option value="">All availability</option>
-            {["In Stock", "Low Stock", "Out of Stock"].map((s) => (
+            {["In Stock", "Low Stock"].map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
@@ -111,8 +118,8 @@ export default function MedicineStock({
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((m) => (
-                    <tr key={m.name + m.form + m.pack}>
+                  {rows.map((m,i) => (
+                    <tr key={i}>
                       <td>
                         <span className="drug">
                           <Pill />
@@ -121,7 +128,7 @@ export default function MedicineStock({
                       </td>
                       <td>{m.form}</td>
                       <td>{m.category}</td>
-                      <td>{m.pack}</td>
+                      <td>{m.pack} {p.showPrices && (" (MRP ₹" + m.mrp + ")")}</td>
                       <td>
                         <span className={"badge " + m.status.split(" ")[0]}>
                           {m.status}
