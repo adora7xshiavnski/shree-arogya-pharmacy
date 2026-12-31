@@ -135,20 +135,40 @@ export default function Admin(){
     report("Stock published.");
   }
   async function deleteSelected(){
-    if(!canManage) return;
     const count=chosen.length;
+    if(!count) return;
+    if(!canManage){
+      const latest=await request("stock");
+      if(latest.email!==email || (latest.history[0]?.id??null)!==current){
+        setStock(latest);
+        login(latest.email);
+        reset();
+        report("Account or stock changed. Select the batches again.");
+        return;
+      }
+      // Keep the same row references so a permission refresh preserves selections.
+      setStock({...latest,rows});
+      if(!latest.superAdmin&&!latest.stockManager){
+        const switchAccount=await confirmChange("Stock access required",
+          email+" has read-only access. A super admin can open Staff access and choose Grant access next to this email. Then click Delete selected again. You can also sign in with a different account.",
+          "Switch account");
+        if(switchAccount){
+          await request("logout",{method:"POST"});
+          location.replace("/admin");
+        }
+        return;
+      }
+    }
     const packs=chosen.reduce((sum,row)=>sum+Number(row[9]),0);
     const title=count===rows.length?"Delete all stock?":"Delete "+count+" selected "+(count===1?"batch?":"batches?");
     const details=count+" "+(count===1?"batch":"batches")+" containing "+packs.toLocaleString("en-IN")+" packs will be removed from current inventory. "+
       (count===rows.length?"This will empty the public stock list. ":"")+"Previous snapshots will remain in History.";
-    if(!count||!await confirmChange(title,details,"Delete selected")) return;
-    void run(async()=>{
-      const items=chosen.map(row=>({sku:row[0],batch:row[7]}));
-      await request("batches",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({version:current,items})});
-      clearSelection();
-      await afterPublication();
-      report(count===1?"1 batch deleted.":count+" batches deleted.");
-    });
+    if(!await confirmChange(title,details,"Delete selected")) return;
+    const items=chosen.map(row=>({sku:row[0],batch:row[7]}));
+    await request("batches",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({version:current,items})});
+    clearSelection();
+    await afterPublication();
+    report(count===1?"1 batch deleted.":count+" batches deleted.");
   }
   async function removeBatch(row:string[]){
     if(!await confirmChange("Delete batch "+row[7]+"?",row[1]+" will lose this batch of "+row[9]+" packs. Previous snapshots will be retained.","Delete batch")) return;
@@ -267,9 +287,9 @@ export default function Admin(){
                 Select all {matches.length}{matches.length!==rows.length?" matching":""} {matches.length===1?"batch":"batches"}
               </label>
               {chosen.length>0&&<button onClick={clearSelection}>Clear selection</button>}
-              {!canManage&&<small id="stock-access">Stock manager access required.</small>}
-              <button className="btn destructive" disabled={!canManage||!chosen.length}
-                aria-describedby={canManage?undefined:"stock-access"} onClick={deleteSelected}>
+              <small id="stock-access">{!chosen.length?"Select at least one batch to delete.":!canManage?"Delete selected will check your stock access.":""}</small>
+              <button className="btn destructive" disabled={!chosen.length}
+                aria-describedby="stock-access" onClick={()=>void run(deleteSelected)}>
                 <Trash2/> Delete selected ({chosen.length})
               </button>
             </div>}
