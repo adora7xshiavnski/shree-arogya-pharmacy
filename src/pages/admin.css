@@ -194,3 +194,27 @@
  .admin .profileActions{gap:8px}
  .admin .passwordForm .commands{gap:12px;flex-wrap:wrap}
 }
+
+.admin .sessionHeading{display:flex;align-items:center;gap:12px;font-size:clamp(18px,2vw,23px);letter-spacing:-.035em;font-weight:800}
+.admin .sessionHeading svg{color:var(--accent);width:25px;height:25px}
+.admin .sessionSkeleton{display:grid;gap:10px}
+.admin .sessionSkeleton div{height:51px;border-radius:10px;background:#eef4f2}
+.admin .sessionSkeleton div:nth-child(odd){height:12px;width:22%;margin-top:12px}
+.admin .sessionSkeleton div:nth-child(3){width:32%}
+.admin .sessionSkeleton div:last-child{height:48px;width:100%;background:#d1e9e1}
+.admin .adminAlert{display:flex;align-items:flex-start;gap:11px;padding:14px 16px;border:1px solid var(--edge);background:var(--surface);border-radius:12px;color:var(--tone);font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.admin .adminAlert.error{--tone:#982b35;--surface:#fff3f2;--edge:#f6c9c9}
+.admin .adminAlert.success{--tone:#075d43;--surface:#edfbf5;--edge:#b3e5d2}
+.admin .adminAlert.info,.admin .adminAlert.loading{--tone:#275472;--surface:#eff7ff;--edge:#bfdaf1}
+.admin .adminAlert span{color:inherit;flex:1;min-width:0}
+.admin .adminAlert svg{margin-top:2px}
+.admin .adminAlert button{color:inherit;padding:5px;margin:-5px}
+.admin .adminAlert.floating{position:fixed;right:24px;bottom:24px;z-index:50;width:min(390px,calc(100vw - 48px));box-shadow:0 8px 28px #092d2524}
+@media(prefers-reduced-motion:no-preference){
+ .admin .sessionHeading svg,.admin .adminAlert.loading>svg{animation:portalSpin 1s linear infinite}
+ .admin .sessionSkeleton{animation:portalPulse 1.5s ease-in-out infinite}
+ .admin .adminAlert{animation:portalAppear .18s ease-out}
+}
+@keyframes portalSpin{to{transform:rotate(360deg)}}
+@keyframes portalPulse{50%{opacity:.5}}
+@keyframes portalAppear{from{opacity:0;transform:translateY(6px)}}

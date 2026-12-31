@@ -1,3 +1,4 @@
+import { AdminAlert, SessionCheck, type NoticeKind } from "../components/AdminFeedback";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { KeyRound, ArrowLeft, ArrowUpRight, Boxes, History, Pencil, Trash2, X, ChevronLeft, ChevronRight, ArrowUpDown, Clock3, ListFilter, Pill, ShieldCheck, LogOut, Plus, Search, RefreshCw, Package, Layers, AlertCircle, Ban } from "lucide-react";
 import StockUpload, {header} from "../components/StockUpload";
@@ -23,7 +24,7 @@ async function request(path:string,options:RequestInit={}) {
   if(!res.headers.get("content-type")?.includes("application/json")) throw Error("Start the pharmacy server to access stock.");
   const result=await res.json();
   if(res.status===401 && path!=="login") throw new SessionExpired();
-  if(!res.ok) throw Error(result.error);
+  if(!res.ok) throw Error(result?.error || "The server could not complete your request. Please try again.");
   return result;
 }
 
@@ -49,7 +50,17 @@ export default function Admin(){
   const [checking,check]=useState(true);
   const [signup,setSignup]=useState(location.hash==="#signup");
   const [stock,setStock]=useState<Stock>({rows:[],history:[]});
-  const [message,report]=useState("");
+  const [sessionError,setSessionError]=useState("");
+  const [attempt,retry]=useState(0);
+  const [notice,setNotice]=useState<{text:string;kind:NoticeKind}|null>(null);
+  function report(text:string,kind:NoticeKind="success"){
+    setNotice(text?{text,kind}:null);
+  }
+  useEffect(()=>{
+    if(!email||notice?.kind!=="success")return;
+    const timer=setTimeout(()=>setNotice(null),5000);
+    return ()=>clearTimeout(timer);
+  },[email,notice]);
   const [busy,setBusy]=useState(false);
   const [history,setHistory]=useState(location.hash==="#history");
   function showHistory(value:boolean){
@@ -79,6 +90,8 @@ export default function Admin(){
   }
   const [passwordPanel,setPasswordPanel]=useState<{member?:Member;forced?:boolean}|null>(null);
   const [temporary,setTemporary]=useState("");
+  const alertBox=notice&&<AdminAlert kind={notice.kind} text={notice.text} dismiss={()=>setNotice(null)}
+    floating={!!email&&edit===null&&!passwordPanel}/>;
   const [passwordError,setPasswordError]=useState("");
   function closePassword(){
     if(busy||passwordPanel?.forced)return;
@@ -108,7 +121,7 @@ export default function Admin(){
         report("Password changed. Sign in with your new password.");
       }
     }catch(e){
-      if(e instanceof SessionExpired) location.replace("/admin");
+      if(e instanceof SessionExpired) location.replace("/admin?expired=1");
       else setPasswordError(e instanceof Error?e.message:"Password update failed.");
     }finally{setBusy(false)}
   }
@@ -133,13 +146,14 @@ export default function Admin(){
   async function run(action:()=>Promise<void>){
     setBusy(true); report("");
     try {await action()} catch(e){
-      if(e instanceof SessionExpired) location.replace("/admin");
-      else report(e instanceof Error?e.message:"Request failed. Refresh and try again.");
+      if(e instanceof SessionExpired) location.replace("/admin?expired=1");
+      else report(e instanceof Error?e.message:"Request failed. Refresh and try again.","error");
     }
     finally {setBusy(false)}
   }
-  async function restore(){
-    const data=await request("stock");
+  async function restore(signal:AbortSignal){
+    const data=await request("stock",{signal});
+    signal.throwIfAborted();
     if(data.mustChange){
       setPasswordPanel({forced:true});
       setStock({rows:[],history:[]});
@@ -148,12 +162,25 @@ export default function Admin(){
     login(data.email);
   }
   useEffect(()=>{
-    restore().catch(e=>{if(!(e instanceof SessionExpired)) report(e.message)})
-      .finally(()=>check(false));
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),12000);
+    let active=true;
+    restore(controller.signal).catch(e=>{
+      if(!active)return;
+      if(e instanceof SessionExpired){
+        if(new URLSearchParams(location.search).has("expired")){
+          report("Your session expired. Sign in to continue.","info");
+          window.history.replaceState(null,"","/admin");
+        }
+      }else{
+        setSessionError(controller.signal.aborted?"The connection timed out. Check your connection and try again.":
+          e instanceof TypeError?"Could not reach the server. Check your connection and try again.":e.message);
+      }
+    }).finally(()=>{clearTimeout(timeout);if(active) check(false)});
     function onShow(e:PageTransitionEvent){if(e.persisted) location.reload()}
     window.addEventListener("pageshow",onShow);
-    return ()=>window.removeEventListener("pageshow",onShow);
-  },[]);
+    return ()=>{active=false;clearTimeout(timeout);controller.abort();window.removeEventListener("pageshow",onShow)};
+  },[attempt]);
   async function refresh(){
     setStock(await request("stock")); reset();
   }
@@ -181,7 +208,7 @@ export default function Admin(){
         setStock(latest);
         login(latest.email);
         reset();
-        report("Account or stock changed. Select the batches again.");
+        report("Account or stock changed. Select the batches again.","info");
         return;
       }
       // Keep the same row references so a permission refresh preserves selections.
@@ -235,13 +262,19 @@ export default function Admin(){
     <title>Stock dashboard | {p.pharmacyName}</title>
     {!email&&<div className="authBrand"><a href="/"><ArrowLeft size={17}/> Back to pharmacy</a>
       <div><img src={p.logo} width="62" alt=""/><h2>{p.pharmacyName}</h2><p>Stock management</p></div></div>}
-    {checking ? <p className="panel login" role="status">Checking your session...</p> : !email ? <form key={String(signup)} className="panel login" onSubmit={e=>{
+    {checking||sessionError ? <SessionCheck key={attempt} error={sessionError} retry={()=>{
+      check(true);setSessionError("");retry(n=>n+1);
+    }}/> : !email ? <form key={String(signup)} className="panel login" onSubmit={e=>{
       e.preventDefault();
       const values=new FormData(e.currentTarget);
       void run(async()=>{
         await request(signup?"signup":"login",{method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify(Object.fromEntries(values))});
-        await restore();
+        try {await restore(AbortSignal.timeout(12000))}
+        catch(e){
+          if(e instanceof SessionExpired)throw e;
+          setSessionError("Signed in, but the dashboard could not load. Try reconnecting.");
+        }
       });
     }}>
       <span className="eyebrow"><ShieldCheck size={17}/> Staff portal</span>
@@ -258,7 +291,7 @@ export default function Admin(){
       <button type="button" disabled={busy} onClick={()=>{report("");window.history.replaceState(null,"",signup?"/admin":"/admin#signup");setSignup(!signup)}}>
         {signup?"Already registered? Sign in":"New staff member? Sign up"}
       </button>
-      {message&&<p role="alert">{message}</p>}
+      {alertBox}
     </form> : <>
       <div className="mast"><div className="bound">
         <a className="identity" href="/"><img src={p.logo} alt=""/>{p.pharmacyName}</a>
@@ -305,8 +338,7 @@ export default function Admin(){
         {!history&&<div className="metrics">{metrics.map(([Icon,title,value],i)=><div key={title} className="panel">
           <span className={"tile tone"+i}><Icon/></span><div><small>{title}</small><strong>{value.toLocaleString("en-IN")}</strong></div>
         </div>)}</div>}
-        {edit===null&&<div role="status" className="feedback">{busy&&!decision?"Updating inventory...":message}
-          {!busy&&message&&<button aria-label="Dismiss" onClick={()=>report("")}><X/></button>}</div>}
+        {edit===null&&!passwordPanel&&(busy&&!decision?<AdminAlert kind="loading" text="Please wait..." floating/>:alertBox)}
         <div className="panel listing">
           {history?<><div className="sectionTitle"><h2>Published versions</h2><span>{versions.length}</span></div>
             {versions.map(v=><div className="version" key={v.id}>
@@ -387,7 +419,7 @@ export default function Admin(){
               <input name={String(i)} defaultValue={rows[edit]?.[i]} required={i<12||p.hospitalPharmacyMode}
                 type={i===8?"date":i>=9?"number":"text"} min={i===11?0.01:0} step={i>10?"0.01":"1"}/>}
             </label>)}</div></fieldset>)}
-          <div role="alert">{message}</div>
+          {alertBox}
           <div className="commands"><button type="button" disabled={busy} onClick={()=>{setEdit(null);report("")}}>Cancel</button>
           <button className="btn" disabled={busy}>{busy?"Checking...":"Review changes"}</button></div>
         </form>
@@ -407,7 +439,7 @@ export default function Admin(){
             <label>New password<input type="password" name="next" autoComplete="new-password" required minLength={12} maxLength={256}/></label>
             <label>Confirm new password<input type="password" name="repeat" autoComplete="new-password" required minLength={12} maxLength={256}/></label>
           </>}
-          {passwordError&&<span role="alert">{passwordError}</span>}
+          {passwordError&&<AdminAlert kind="error" text={passwordError} dismiss={()=>setPasswordError("")}/>}
           <div className="commands">
             {passwordPanel.forced?<button type="button" disabled={busy} onClick={()=>void run(async()=>{
               await request("logout",{method:"POST"});location.replace("/admin");
