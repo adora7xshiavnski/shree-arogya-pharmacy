@@ -110,6 +110,7 @@ export default function Admin(){
     report("Stock published.");
   }
   async function deleteSelected(){
+    if(!canManage) return;
     const count=chosen.length;
     const packs=chosen.reduce((sum,row)=>sum+Number(row[9]),0);
     const title=count===rows.length?"Delete all stock?":"Delete "+count+" selected "+(count===1?"batch?":"batches?");
@@ -223,16 +224,18 @@ export default function Admin(){
                 {statuses.map(s=><option key={s}>{s}</option>)}</select>
               {(query||category||filter)&&<button onClick={reset}><X/> Clear filters</button>}
             </div>
-            {canManage&&matches.length>0&&<div className="selection">
+            {matches.length>0&&<div className="selection">
               <label><input type="checkbox" checked={chosen.length===matches.length}
                 ref={el=>{if(el) el.indeterminate=chosen.length>0&&chosen.length<matches.length}}
                 onChange={e=>setSelected(e.target.checked?new Set(matches):new Set())}/>
                 Select all {matches.length}{matches.length!==rows.length?" matching":""} {matches.length===1?"batch":"batches"}
               </label>
-              {chosen.length>0&&<>
-                <button onClick={clearSelection}>Clear selection</button>
-                <button className="btn destructive" onClick={deleteSelected}><Trash2/> Delete selected ({chosen.length})</button>
-              </>}
+              {chosen.length>0&&<button onClick={clearSelection}>Clear selection</button>}
+              {!canManage&&<small id="stock-access">Read-only account. Sign out and sign in as Super admin to delete stock.</small>}
+              <button className="btn destructive" disabled={!canManage||!chosen.length}
+                aria-describedby={canManage?undefined:"stock-access"} onClick={deleteSelected}>
+                <Trash2/> Delete selected ({chosen.length})
+              </button>
             </div>}
             {!!matches.length&&<table><thead><tr>
               {([["Medicine",1],["Batch",7],["Expiry",8],["Packs",9],["MRP",11]] as const).map(([label,key])=>
@@ -242,12 +245,12 @@ export default function Admin(){
             <tbody>{matches.slice(page*20,page*20+20).map(row=>{
               const i=rows.indexOf(row),state=status(row,date);
               return <tr key={i} className={selected.has(row)?"picked":""}><td><div className="drugName">
-                {canManage&&<input type="checkbox" aria-label={"Select "+row[0]+" batch "+row[7]} checked={selected.has(row)}
+                <input type="checkbox" aria-label={"Select "+row[0]+" batch "+row[7]} checked={selected.has(row)}
                   onChange={e=>{
                     const next=new Set(selected);
                     if(e.target.checked) next.add(row); else next.delete(row);
                     setSelected(next);
-                  }}/> }<span className="tile"><Pill/></span><div><strong>{row[1]} &middot; {row[4]}</strong><small>{row[0]} &middot; {row[2]} &middot; {row[6]}</small></div></div></td>
+                  }}/><span className="tile"><Pill/></span><div><strong>{row[1]} &middot; {row[4]}</strong><small>{row[0]} &middot; {row[2]} &middot; {row[6]}</small></div></div></td>
                 <td data-field="Batch">{row[7]}</td><td data-field="Expiry">{expiry(row[8])}</td><td data-field="Packs"><strong>{row[9]}</strong></td><td data-field="MRP">&#8377;{Number(row[11]).toFixed(2)}</td>
                 <td><span className={"state s"+state}>{statuses[state]}</span></td>
                 {canManage&&<td><div className="rowActions">
