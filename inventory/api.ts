@@ -40,12 +40,18 @@ export default async function handleApi(req: IncomingMessage, res: ServerRespons
           }
           let input;
           try {input=JSON.parse(body)} catch {return reply(400,{error:"Invalid request."})}
-          if(typeof input?.id!=="string"||!/^\d+$/.test(input.id)||typeof input.enabled!=="boolean")
-            return reply(400,{error:"Select a staff account."});
-          const updated=await db.query("UPDATE arogya.staff_account SET stock_manager=$1 WHERE id=$2 AND NOT super_admin",[input.enabled,input.id]);
+          if(typeof input?.id!=="string"||!/^\d{1,18}$/.test(input.id)||
+             typeof input.enabled!=="boolean"||(input.suspended!==undefined&&typeof input.suspended!=="boolean"))
+            return reply(400,{error:"Select a valid staff account and role."});
+          const updated=await db.query(`WITH changed AS (
+            UPDATE arogya.staff_account SET stock_manager=$1,suspended=$2
+            WHERE id=$3 AND NOT super_admin RETURNING id,suspended
+          ), revoked AS (
+            DELETE FROM arogya.staff_session WHERE staff_id IN (SELECT id FROM changed WHERE suspended)
+          ) SELECT id FROM changed`,[input.enabled&&!input.suspended,input.suspended??false,input.id]);
           if(!updated.rowCount) return reply(409,{error:"Account unavailable. Reopen staff access."});
         } else if(req.method!=="GET") return reply(405,{error:"Unsupported method."});
-        const accounts=await db.query("SELECT id::text,email,stock_manager AS enabled FROM arogya.staff_account WHERE NOT super_admin ORDER BY email");
+        const accounts=await db.query("SELECT id::text,email,stock_manager AS enabled,suspended,must_change_password AS pending FROM arogya.staff_account WHERE NOT super_admin ORDER BY email");
         return reply(200,accounts.rows);
       }
       if (!staff.superAdmin && !staff.stockManager) return reply(403,{error:"Stock manager access required."});

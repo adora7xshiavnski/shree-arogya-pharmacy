@@ -32,7 +32,7 @@ export async function authorize(db:Pool,req:IncomingMessage,res:ServerResponse,p
     res.end("{}");
     return null;
   }
-  if((path==="signup"||path==="login") && req.method==="POST"){
+  if((path==="signup"||path==="login"||path==="password") && req.method==="POST"){
     const ip=req.socket.remoteAddress||"unknown";
     const now=Date.now();
     for(const [key,bucket] of attempts) if(bucket.until<=now) attempts.delete(key);
@@ -49,11 +49,43 @@ export async function authorize(db:Pool,req:IncomingMessage,res:ServerResponse,p
     let input;
     try { input=JSON.parse(Buffer.concat(chunks).toString()); }
     catch { return fail(400,"Invalid request."); }
+    if(path==="password"){
+      if(!session) return fail(401,"Please sign in again.");
+      const actor=(await db.query(`SELECT id,super_admin,salt,password_hash,must_change_password
+        FROM arogya.staff_session JOIN arogya.staff_account ON staff_id=id
+        WHERE digest=$1 AND expires_at>now() AND NOT suspended`,[digest(session)])).rows[0];
+      if(!actor) return fail(401,"Please sign in again.");
+      const reset=input?.target!==undefined;
+      if(reset&&(!actor.super_admin||actor.must_change_password)) return fail(403,"Super admin access required.");
+      if(reset&&(typeof input.target!=="string"||!/^\d{1,18}$/.test(input.target))) return fail(400,"Invalid account.");
+      if(typeof input?.current!=="string"||input.current.length>256||
+         !timingSafeEqual(await derive(input.current,actor.salt),Buffer.from(actor.password_hash,"hex")))
+        return fail(403,"Your current password is incorrect.");
+      const next=reset?randomBytes(18).toString("base64url"):input.next;
+      if(typeof next!=="string"||next.length<12||next.length>256||next===input.current)
+        return fail(400,"Choose a different password with 12 to 256 characters.");
+      const salt=randomBytes(16).toString("hex");
+      const hash=(await derive(next,salt)).toString("hex");
+      const target=reset?input.target:actor.id;
+      const result=await db.query(`WITH changed AS (
+        UPDATE arogya.staff_account SET salt=$1,password_hash=$2,must_change_password=$3
+        WHERE id=$4 AND (NOT $3 OR NOT super_admin)
+          AND EXISTS(SELECT 1 FROM arogya.staff_session JOIN arogya.staff_account ON id=staff_id
+            WHERE digest=$5 AND expires_at>now() AND salt=$6 AND NOT suspended AND (NOT $3 OR super_admin))
+        RETURNING id
+      ), revoked AS (
+        DELETE FROM arogya.staff_session WHERE staff_id IN (SELECT id FROM changed)
+      ) SELECT id FROM changed`,[salt,hash,reset,target,digest(session),actor.salt]);
+      if(!result.rowCount) return fail(409,"Account or session changed. Sign in again.");
+      if(!reset) cookie(res,"");
+      res.end(JSON.stringify(reset?{temporary:next}:{changed:true}));
+      return null;
+    }
     const email=typeof input?.email==="string"?input.email.trim().toLowerCase():"";
     const password=input?.password;
     if(email.length>254||!/^\S+@[^\s@]+\.[^\s@]+$/.test(email)||typeof password!=="string"||password.length>256)
       return fail(400,"Enter a valid email and password.");
-    let id;
+    let id, verifiedSalt;
     if(path==="signup"){
       const code=process.env.ADMIN_SIGNUP_CODE;
       if(!code||code.length<24||typeof input.code!=="string"||
@@ -65,22 +97,35 @@ export async function authorize(db:Pool,req:IncomingMessage,res:ServerResponse,p
       const account=await db.query("INSERT INTO arogya.staff_account(email,salt,password_hash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id",[email,salt,hash]);
       if(!account.rowCount) return fail(409,"Account already exists. Sign in instead.");
       id=account.rows[0].id;
+      verifiedSalt=salt;
     } else {
-      const user=(await db.query("SELECT id,salt,password_hash FROM arogya.staff_account WHERE email=$1",[email])).rows[0];
+      const user=(await db.query("SELECT id,salt,password_hash,suspended FROM arogya.staff_account WHERE email=$1",[email])).rows[0];
       const hash=await derive(password,user?.salt??"0".repeat(32));
       if(!user||!timingSafeEqual(hash,Buffer.from(user.password_hash,"hex")))
         return fail(401,"Incorrect email or password.");
+      if(user.suspended) return fail(403,"Access suspended. Contact the super admin.");
       id=user.id;
+      verifiedSalt=user.salt;
     }
     const value=randomBytes(32).toString("hex");
     await db.query("DELETE FROM arogya.staff_session WHERE expires_at<=now() OR digest=$1",[session?digest(session):null]);
-    await db.query("INSERT INTO arogya.staff_session VALUES($1,$2,now()+($3 * interval '1 second'))",[digest(value),id,lifetime]);
+    const created=await db.query(`INSERT INTO arogya.staff_session
+      SELECT $1,id,now()+($3 * interval '1 second') FROM arogya.staff_account
+      WHERE id=$2 AND salt=$4 AND NOT suspended FOR UPDATE`,[digest(value),id,lifetime,verifiedSalt]);
+    if(!created.rowCount) return fail(401,"Account changed. Sign in again.");
     cookie(res,value);
     res.end(JSON.stringify({email}));
     return null;
   }
   if(session){
-    const account=await db.query("SELECT email,super_admin,stock_manager FROM arogya.staff_session JOIN arogya.staff_account ON staff_id=id WHERE digest=$1 AND expires_at>now()",[digest(session)]);
+    const account=await db.query("SELECT email,super_admin,stock_manager,must_change_password FROM arogya.staff_session JOIN arogya.staff_account ON staff_id=id WHERE digest=$1 AND expires_at>now() AND NOT suspended",[digest(session)]);
+    if(account.rows[0]?.must_change_password){
+      if(path==="stock"&&req.method==="GET"){
+        res.end(JSON.stringify({email:account.rows[0].email,mustChange:true}));
+        return null;
+      }
+      return fail(403,"Change your temporary password before accessing inventory.");
+    }
     if(account.rowCount) return {email:String(account.rows[0].email),superAdmin:Boolean(account.rows[0].super_admin),stockManager:Boolean(account.rows[0].stock_manager)};
   }
   return fail(401,"Please sign in again.");

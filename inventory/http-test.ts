@@ -37,10 +37,20 @@ try {
   assert.equal((await preview.json()).usablePacks,12);
   await db.query("UPDATE arogya.staff_account SET stock_manager=false WHERE email=$1",[email]);
   assert.equal((await post("publish",{},cookie)).status,403);
-  assert.equal((await post("logout",{},cookie)).status,200);
+  assert.equal((await post("password",{current:password,target:"0"},cookie)).status,403);
+  const next=randomBytes(24).toString("hex");
+  assert.equal((await post("password",{current:"wrong",next},cookie)).status,403);
+  assert.equal((await post("password",{current:password,next},cookie)).status,200);
+  assert.equal((await stock()).status,401);
+  assert.equal((await post("login",credentials)).status,401);
+  const signedIn=await post("login",{email,password:next});
+  assert.equal(signedIn.status,200);
+  const newCookie=signedIn.headers.get("set-cookie")!.split(";")[0];
+  assert.equal((await post("logout",{},newCookie)).status,200);
+  assert.equal((await fetch(base+"stock",{headers:{cookie:newCookie}})).status,401);
   assert.equal((await stock()).status,401);
   assert.equal((await post("login",{email,password:"wrong"})).status,401);
-  assert.equal((await post("login",credentials)).status,200);
+
 } finally {
   server.close();
   await db.query("DELETE FROM arogya.staff_account WHERE email=$1",[email]);

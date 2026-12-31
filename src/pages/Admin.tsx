@@ -1,11 +1,12 @@
 import { useEffect, useState, useRef, type ReactNode } from "react";
-import { ArrowLeft, ArrowUpRight, Boxes, History, Pencil, Trash2, X, ChevronLeft, ChevronRight, ArrowUpDown, Clock3, ListFilter, Pill, ShieldCheck, LogOut, Plus, Search, RefreshCw, Package, Layers, AlertCircle, Ban } from "lucide-react";
+import { KeyRound, ArrowLeft, ArrowUpRight, Boxes, History, Pencil, Trash2, X, ChevronLeft, ChevronRight, ArrowUpDown, Clock3, ListFilter, Pill, ShieldCheck, LogOut, Plus, Search, RefreshCw, Package, Layers, AlertCircle, Ban } from "lucide-react";
 import StockUpload, {header} from "../components/StockUpload";
 import {p} from "../data/pharmacyConfig";
 import "./admin.css";
 
 type Snapshot = {id:number; published:string; batches:number; operator:string};
-type Member={id:string;email:string;enabled:boolean};
+type Member={id:string;email:string;enabled:boolean;suspended:boolean;pending:boolean};
+const roleOf=(m:Member)=>m.suspended?"Suspended":m.enabled?"Stock manager":"Read-only";
 type Stock = {stockManager?:boolean;superAdmin?:boolean;rows:string[][]; history:Snapshot[]};
 const labels=["SKU","Brand","Generic","Manufacturer","Strength / form","Category","Pack size","Batch","Expiry","Packs","Held","MRP","PTR","PTC"];
 const statuses=["Available","Low stock","Out of stock","Held","Expired"];
@@ -65,17 +66,51 @@ export default function Admin(){
   const {rows,history:versions}=stock;
   const canManage=stock.superAdmin||stock.stockManager;
   const [members,setMembers]=useState<Member[]|null>(null);
-  async function changeAccess(member:Member){
-    const enable=!member.enabled;
-    const ok=await confirmChange(enable?"Grant stock access?":"Revoke stock access?",
-      member.email+(enable?" will be able to upload, edit, publish and delete current stock.":" will only be able to view stock."),
-      enable?"Grant access":"Revoke access");
+  async function changeAccess(member:Member,role:string){
+    const description=role==="Suspended"?"This will sign them out and block sign-in.":role==="Stock manager"?
+      "They can upload, edit, publish and delete current stock.":"They can sign in and view stock without changing it.";
+    const ok=await confirmChange("Update staff access?",member.email+" will have "+role+" access. "+description,"Update access");
     if(!ok)return;
     await run(async()=>{
       setMembers(await request("staff",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({id:member.id,enabled:enable})}));
-      report("Stock access updated.");
+        body:JSON.stringify({id:member.id,enabled:role==="Stock manager",suspended:role==="Suspended"})}));
+      report("Access updated for "+member.email+".");
     });
+  }
+  const [passwordPanel,setPasswordPanel]=useState<{member?:Member;forced?:boolean}|null>(null);
+  const [temporary,setTemporary]=useState("");
+  const [passwordError,setPasswordError]=useState("");
+  function closePassword(){
+    if(busy||passwordPanel?.forced)return;
+    setPasswordPanel(null);
+    setTemporary("");
+    setPasswordError("");
+  }
+  async function updatePassword(form:HTMLFormElement){
+    const fields=new FormData(form);
+    const target=passwordPanel?.member?.id;
+    if(!target&&fields.get("next")!==fields.get("repeat")){
+      setPasswordError("The new passwords do not match.");
+      return;
+    }
+    setPasswordError("");
+    setBusy(true);
+    try{
+      const result=await request("password",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({target,current:fields.get("current"),next:fields.get("next")})});
+      form.reset();
+      if(target){
+        setTemporary(result.temporary);
+        setMembers(prev=>prev?.map(m=>m.id===target?{...m,pending:true}:m)??null);
+      }else{
+        login("");setStock({rows:[],history:[]});setMembers(null);setPasswordPanel(null);
+        setSignup(false);reset();showHistory(false);
+        report("Password changed. Sign in with your new password.");
+      }
+    }catch(e){
+      if(e instanceof SessionExpired) location.replace("/admin");
+      else setPasswordError(e instanceof Error?e.message:"Password update failed.");
+    }finally{setBusy(false)}
   }
   async function afterPublication(){
     if("BroadcastChannel" in window){
@@ -105,7 +140,10 @@ export default function Admin(){
   }
   async function restore(){
     const data=await request("stock");
-    setStock(data);
+    if(data.mustChange){
+      setPasswordPanel({forced:true});
+      setStock({rows:[],history:[]});
+    } else setStock(data);
     if(location.hash==="#signup") window.history.replaceState(null,"","/admin");
     login(data.email);
   }
@@ -231,6 +269,7 @@ export default function Admin(){
         <div className="profileActions">
           <a href="/" target="_blank" rel="noopener" title="View website"><ArrowUpRight/> <span>View site</span></a>
           <div className="account" title={email}><b>{email[0].toUpperCase()}</b><span>{stock.superAdmin?"Super admin":canManage?"Stock manager":"Read-only staff"}</span></div>
+          <button title="Change password" aria-label="Change password" disabled={busy} onClick={()=>setPasswordPanel({})}><KeyRound/></button>
           <button title="Sign out" aria-label="Sign out" disabled={busy} onClick={()=>void run(async()=>{
             await request("logout",{method:"POST"});location.replace("/admin");
           })}><LogOut/></button>
@@ -249,11 +288,17 @@ export default function Admin(){
         </div></div>
         {stock.superAdmin&&members&&<div className="panel staffPanel">
           <div className="adminBar"><h2>Staff access</h2><button aria-label="Close staff access" onClick={()=>setMembers(null)}><X/></button></div>
-          <small>Stock managers can upload, edit and delete current inventory. Only super admins can manage access or delete history.</small>
+          <small>Stock managers can upload, edit and delete current stock. Suspending an account signs it out immediately.</small>
+          <div className="member"><div>{email}<small>Super admin (you)</small></div>
+            <button onClick={()=>setPasswordPanel({})}><KeyRound/> Change my password</button>
+          </div>
           {!members.length&&<p>No other staff accounts yet.</p>}
           {members.map(member=><div className="member" key={member.id}>
-            <div>{member.email}<small>{member.enabled?"Stock manager":"Read-only staff"}</small></div>
-            <button className={member.enabled?"danger":"btn"} onClick={()=>void changeAccess(member)}>{member.enabled?"Revoke access":"Grant access"}</button>
+            <div>{member.email}<small>{roleOf(member)}{member.pending?" / Password change required":""}</small></div>
+            <select aria-label={"Access for "+member.email} value={roleOf(member)} onChange={e=>void changeAccess(member,e.target.value)}>
+              <option>Read-only</option><option>Stock manager</option><option>Suspended</option>
+            </select>
+            <button className="ghost" onClick={()=>setPasswordPanel({member})}><KeyRound/> Reset password</button>
           </div>)}
         </div>}
         {!canManage&&!history&&<div className="feedback">Read-only access for {email}. Ask the super admin to grant stock access, then click Refresh to upload and edit batches.</div>}
@@ -346,6 +391,30 @@ export default function Admin(){
           <div className="commands"><button type="button" disabled={busy} onClick={()=>{setEdit(null);report("")}}>Cancel</button>
           <button className="btn" disabled={busy}>{busy?"Checking...":"Review changes"}</button></div>
         </form>
+      </Modal>}
+      {passwordPanel&&<Modal close={closePassword}>
+        <h2 id="decisionTitle">{temporary?"Temporary password":passwordPanel.member?"Reset staff password":passwordPanel.forced?"Set a new password":"Change password"}</h2>
+        {temporary?<div className="passwordForm">
+          <p>Share this password privately with {passwordPanel.member?.email}. It is shown once. They must replace it at sign-in.</p>
+          <input aria-label="Temporary password" readOnly value={temporary} onFocus={e=>e.currentTarget.select()}/>
+          <button className="btn" onClick={closePassword}>Done</button>
+        </div>:<form className="passwordForm" onSubmit={e=>{e.preventDefault();void updatePassword(e.currentTarget)}}>
+          <p>{passwordPanel.member?"This signs "+passwordPanel.member.email+" out of all sessions and creates a temporary password. Confirm with your own password.":
+            "Choose a different password with at least 12 characters for "+email+". You will need to sign in again."}</p>
+          <input type="hidden" name="username" autoComplete="username" value={email}/>
+          <label>{passwordPanel.forced?"Temporary password":"Your current password"}<input type="password" required name="current" autoComplete="current-password" maxLength={256}/></label>
+          {!passwordPanel.member&&<>
+            <label>New password<input type="password" name="next" autoComplete="new-password" required minLength={12} maxLength={256}/></label>
+            <label>Confirm new password<input type="password" name="repeat" autoComplete="new-password" required minLength={12} maxLength={256}/></label>
+          </>}
+          {passwordError&&<span role="alert">{passwordError}</span>}
+          <div className="commands">
+            {passwordPanel.forced?<button type="button" disabled={busy} onClick={()=>void run(async()=>{
+              await request("logout",{method:"POST"});location.replace("/admin");
+            })}>Sign out</button>:<button type="button" disabled={busy} onClick={closePassword}>Cancel</button>}
+            <button className="btn" disabled={busy}>{busy?"Saving...":passwordPanel.member?"Reset password":"Save password"}</button>
+          </div>
+        </form>}
       </Modal>}
       {decision&&<Modal close={()=>decision.finish(false)}>
         <h2 id="decisionTitle">{decision.title}</h2><p>{decision.description}</p>
