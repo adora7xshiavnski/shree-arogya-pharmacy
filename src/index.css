@@ -555,7 +555,7 @@ h1 span {
   color: #4d5c50;
 }
 .hero form:focus-within,
-label:focus-within {
+.filters label:focus-within {
   outline: 2px solid var(--primary);
 }
 .hero input {
