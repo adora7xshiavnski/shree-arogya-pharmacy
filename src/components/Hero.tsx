@@ -24,7 +24,7 @@ export default function Hero({
             Your Trusted
             <br />
             <span>
-              Local Pharmacy
+              Pharmacy
               <svg className="swoosh" viewBox="0 0 230 15" aria-hidden="true">
                 <path
                   fill="currentColor"
